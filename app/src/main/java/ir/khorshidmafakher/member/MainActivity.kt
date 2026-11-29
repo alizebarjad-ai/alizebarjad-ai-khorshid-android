@@ -78,7 +78,9 @@ private fun MemberApp(api: PortalApi) {
         try {
             dashboard = api.dashboard()
             val dashboardNotices = dashboard.optJSONArray("notices") ?: JSONArray()
-            notices = runCatching { mergeNotices(dashboardNotices, api.publicNotices()) }.getOrElse { dashboardNotices }
+            val portalNotices = runCatching { api.publicNotices() }.getOrElse { JSONArray() }
+            val websiteNotices = runCatching { api.publicWebsiteNotices() }.getOrElse { JSONArray() }
+            notices = mergeNotices(dashboardNotices, portalNotices, websiteNotices)
             conversations = api.conversations()
             projects = api.projects()
         } catch (e: Exception) {
@@ -201,6 +203,7 @@ private fun LoginScreen(api: PortalApi, onSuccess: () -> Unit) {
 private fun DashboardScreen(data: JSONObject, notices: JSONArray, messageCount: Int, projectCount: Int, onRefresh: () -> Unit) {
     val member = data.optJSONObject("member") ?: JSONObject()
     val notifications = data.optJSONArray("notifications") ?: JSONArray()
+    val visibleNotifications = notifications.takeObjects().filterNot(::isMessageNotification)
     val advertisements = data.optJSONArray("advertisements") ?: JSONArray()
     val programs = data.optJSONArray("programs") ?: JSONArray()
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -236,8 +239,8 @@ private fun DashboardScreen(data: JSONObject, notices: JSONArray, messageCount: 
         if (notices.length() == 0) item { EmptyCard("اطلاعیه فعالی برای نمایش وجود ندارد.") }
         else items(notices.takeObjects(3), key = { it.optString("id") + it.optString("title") }) { NoticeCard(it) }
         item { Text("اعلان‌های شخصی", style = MaterialTheme.typography.titleLarge, color = Navy) }
-        if (notifications.length() == 0) item { EmptyCard("اعلان جدیدی ندارید.") }
-        else items(notifications.takeObjects(3), key = { it.optString("id") }) { NotificationCard(it) }
+        if (visibleNotifications.isEmpty()) item { EmptyCard("اعلان شخصی جدیدی ندارید.") }
+        else items(visibleNotifications.take(3), key = { it.optString("id") }) { NotificationCard(it) }
 
         item { Text("فرصت‌ها و آگهی‌ها", style = MaterialTheme.typography.titleLarge, color = Navy) }
         if (advertisements.length() == 0) item { EmptyCard("در حال حاضر فرصت یا آگهی فعالی ثبت نشده است.") }
@@ -305,17 +308,26 @@ private fun MetricCard(title: String, value: String, modifier: Modifier = Modifi
 @Composable
 private fun NoticesScreen(notices: JSONArray, data: JSONObject, api: PortalApi, onChanged: () -> Unit) {
     val notifications = data.optJSONArray("notifications") ?: JSONArray()
+    val visibleNotifications = notifications.takeObjects().filterNot(::isMessageNotification)
     var busyId by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
         contentPadding = PaddingValues(bottom = 20.dp)) {
-        item { Text("اطلاعیه‌ها", style = MaterialTheme.typography.headlineSmall, color = Navy) }
-        item { Text("اطلاعیه‌های عمومی و متناسب با عضویت شما", color = Color.DarkGray) }
-        if (notices.length() == 0) item { EmptyCard("اطلاعیه‌ای برای نمایش وجود ندارد.") }
+        item {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically) {
+                Text("اطلاعیه‌ها", style = MaterialTheme.typography.headlineSmall, color = Navy)
+                TextButton(onClick = onChanged) { Text("به‌روزرسانی") }
+            }
+        }
+        item { Text("اطلاعیه‌های منتشرشده در پورتال و وب‌سایت خورشید مفاخر", color = Color.DarkGray) }
+        if (notices.length() == 0) item {
+            EmptyCard("اطلاعیه‌ای برای نمایش دریافت نشد. برای دریافت دوباره، به‌روزرسانی را بزنید.")
+        }
         items(notices.takeObjects(), key = { it.optString("id") + it.optString("title") }) { NoticeCard(it) }
         item { Divider(); Text("اعلان‌های شخصی", style = MaterialTheme.typography.titleLarge, color = Navy) }
-        if (notifications.length() == 0) item { EmptyCard("اعلان شخصی جدیدی ندارید.") }
-        items(notifications.takeObjects(), key = { it.optString("id") }) { notification ->
+        if (visibleNotifications.isEmpty()) item { EmptyCard("اعلان شخصی جدیدی ندارید.") }
+        items(visibleNotifications, key = { it.optString("id") }) { notification ->
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(14.dp)) {
                     Text(notification.optString("title"), style = MaterialTheme.typography.titleMedium)
@@ -885,18 +897,34 @@ private fun NetworkEntryCard() {
     }
 }
 
-internal fun mergeNotices(primary: JSONArray, secondary: JSONArray): JSONArray {
-    val merged = LinkedHashMap<String, JSONObject>()
-    for (source in listOf(primary, secondary)) {
+internal fun mergeNotices(vararg sources: JSONArray): JSONArray {
+    val byId = LinkedHashMap<String, JSONObject>()
+    for (source in sources) {
         for (index in 0 until source.length()) {
             val item = source.optJSONObject(index) ?: continue
-            val key = item.optString("id").ifBlank {
-                item.optString("title") + "|" + item.optString("createdAt") + "|" + item.optString("publishAt")
-            }
-            if (key.isNotBlank()) merged[key] = item
+            val id = item.optString("id")
+            val title = item.optString("title").trim()
+            val published = item.optString("publishAt").ifBlank { item.optString("publishedAt") }
+                .ifBlank { item.optString("createdAt") }
+            val body = item.optString("body").ifBlank { item.optString("content") }
+            val key = id.ifBlank { title + "|" + published + "|" + body }
+            if (key.isNotBlank()) byId[key] = item
         }
     }
-    return JSONArray(merged.values.toList())
+    val byContent = LinkedHashMap<String, JSONObject>()
+    for (item in byId.values) {
+        val title = item.optString("title").trim().lowercase()
+        val published = item.optString("publishAt").ifBlank { item.optString("publishedAt") }
+            .ifBlank { item.optString("createdAt") }
+        val key = title + "|" + published
+        if (title.isNotBlank()) byContent[key] = item
+    }
+    return JSONArray(byContent.values.toList())
+}
+
+internal fun isMessageNotification(item: JSONObject): Boolean {
+    val category = item.optString("category").uppercase()
+    return category.contains("MESSAGE") || category.contains("CONVERSATION") || category.contains("INBOX")
 }
 
 private fun JSONArray.takeObjects(limit: Int = length()): List<JSONObject> =
