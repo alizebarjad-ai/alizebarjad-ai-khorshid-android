@@ -382,6 +382,7 @@ private fun MessagesScreen(conversationItems: JSONArray, api: PortalApi, onChang
     var showNew by remember { mutableStateOf(false) }
     var expandedId by remember { mutableStateOf("") }
     var recipient by remember { mutableStateOf("MEMBERS_DEPUTY") }
+    var newSubject by remember { mutableStateOf("") }
     var newBody by remember { mutableStateOf("") }
     var replyBody by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -432,6 +433,7 @@ private fun MessagesScreen(conversationItems: JSONArray, api: PortalApi, onChang
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("ارسال پیام به", style = MaterialTheme.typography.titleMedium)
+                    OutlinedTextField(newSubject, { newSubject = it }, Modifier.fillMaxWidth(), label = { Text("موضوع مکاتبه") }, singleLine = true)
                     recipientOptions.forEach { (key, label) ->
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { recipient = key }) {
                             RadioButton(selected = recipient == key, onClick = { recipient = key })
@@ -439,11 +441,11 @@ private fun MessagesScreen(conversationItems: JSONArray, api: PortalApi, onChang
                         }
                     }
                     OutlinedTextField(newBody, { newBody = it }, Modifier.fillMaxWidth(), label = { Text("متن پیام") }, minLines = 3)
-                    Button(enabled = !busy && newBody.trim().length >= 3, onClick = {
+                    Button(enabled = !busy && newSubject.trim().length >= 3 && newBody.trim().length >= 3, onClick = {
                         scope.launch {
                             busy = true; feedback = null
-                            runCatching { api.sendMessage(recipient, newBody.trim()) }
-                                .onSuccess { newBody = ""; showNew = false; feedback = "پیام ارسال شد."; reloadFolder() }
+                            runCatching { api.createDepartmentConversation(recipient, newSubject.trim(), newBody.trim()) }
+                                .onSuccess { newSubject = ""; newBody = ""; showNew = false; feedback = "پیام ارسال شد."; reloadFolder() }
                                 .onFailure { feedback = it.message }
                             busy = false
                         }
@@ -466,18 +468,52 @@ private fun MessagesScreen(conversationItems: JSONArray, api: PortalApi, onChang
                     for (index in 0 until messages.length()) {
                         val message = messages.optJSONObject(index) ?: continue
                         Divider()
-                        Text(if (message.optString("senderType") == "MEMBER") "شما" else "پاسخ سازمان", style = MaterialTheme.typography.labelMedium, color = Gold)
+                        val senderId = message.optString("senderAccountId")
+                        val currentId = conversation.optString("currentAccountId")
+                        val sender = message.optJSONObject("sender") ?: JSONObject()
+                        val senderLabel = if (senderId.isNotBlank() && senderId == currentId) "شما"
+                            else sender.optJSONObject("member")?.optString("fullName").orEmpty()
+                                .ifBlank { sender.optString("displayName") }
+                                .ifBlank { sender.optString("username") }
+                                .ifBlank { "پاسخ سازمان" }
+                        Text(senderLabel, style = MaterialTheme.typography.labelMedium, color = Gold)
                         Text(message.optString("body"))
                     }
-                    TextButton(onClick = { expandedId = if (expandedId == id) "" else id }) {
-                        Text(if (expandedId == id) "بستن پاسخ" else "پاسخ به مکاتبه")
+                    val contactLabel = conversation.optJSONObject("contact")?.optString("label").orEmpty()
+                    if (contactLabel.isNotBlank()) Text("مخاطب: $contactLabel", color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+                    val lastMessage = messages.optJSONObject(0)
+                    if (lastMessage != null && messages.length() == 1) {
+                        Text(lastMessage.optString("body"), maxLines = 3, style = MaterialTheme.typography.bodyMedium)
+                    }
+                    TextButton(onClick = {
+                        if (expandedId == id) {
+                            expandedId = ""
+                        } else {
+                            expandedId = id
+                            scope.launch {
+                                busy = true
+                                runCatching {
+                                    val detail = api.conversationDetail(id)
+                                    val updated = JSONArray()
+                                    for (i in 0 until visibleConversations.length()) {
+                                        val current = visibleConversations.optJSONObject(i) ?: continue
+                                        updated.put(if (current.optString("id") == id) detail else current)
+                                    }
+                                    visibleConversations = updated
+                                    api.conversationAction("MARK_READ", id)
+                                }.onFailure { feedback = it.message ?: "دریافت متن مکاتبه ناموفق بود." }
+                                busy = false
+                            }
+                        }
+                    }) {
+                        Text(if (expandedId == id) "بستن پاسخ" else "مشاهده مکاتبه و پاسخ")
                     }
                     if (expandedId == id && conversation.optString("status") != "CLOSED") {
                         OutlinedTextField(replyBody, { replyBody = it }, Modifier.fillMaxWidth(), label = { Text("متن پاسخ") }, minLines = 2)
                         Button(enabled = !busy && replyBody.trim().length >= 2, onClick = {
                             scope.launch {
                                 busy = true; feedback = null
-                                runCatching { api.reply(id, replyBody.trim()) }
+                                runCatching { api.replyToConversation(id, replyBody.trim()) }
                                     .onSuccess { replyBody = ""; expandedId = ""; feedback = "پاسخ ارسال شد."; reloadFolder() }
                                     .onFailure { feedback = it.message }
                                 busy = false
