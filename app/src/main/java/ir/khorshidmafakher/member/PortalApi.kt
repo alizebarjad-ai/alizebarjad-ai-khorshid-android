@@ -134,6 +134,27 @@ class PortalApi(context: Context) {\n    private val vaultContext = context.appl
         }.getOrDefault(false)
     }
 
+    suspend fun accountDisplayName(): JSONObject =
+        execute(Request.Builder().url("$base/api/account/display-name").get().build())
+
+    suspend fun updateDisplayName(displayName: String): JSONObject = execute(
+        Request.Builder().url("$base/api/account/display-name")
+            .patch(JSONObject().put("displayName", displayName.trim()).toString().toRequestBody(jsonType))
+            .build()
+    )
+
+    suspend fun changePassword(currentPassword: String, newPassword: String, confirmPassword: String) {
+        execute(Request.Builder().url("$base/api/auth/change-password")
+            .post(JSONObject().put("currentPassword", currentPassword)
+                .put("newPassword", newPassword).put("confirmPassword", confirmPassword)
+                .toString().toRequestBody(jsonType)).build())
+        vault.clear()
+    }
+
+    suspend fun startMembershipPayment(invoiceId: String): JSONObject = post(
+        "$base/api/membership-dues/$invoiceId/start", JSONObject()
+    )
+
     suspend fun dashboard() = execute(Request.Builder().url("$base/api/workspace/member").get().build())
     suspend fun publicNotices(): JSONArray =
         extractNotices(execute(Request.Builder().url("$base/api/public/notices").get().build()))
