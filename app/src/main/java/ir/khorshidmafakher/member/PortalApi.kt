@@ -160,14 +160,22 @@ class PortalApi(context: Context) {\n    private val vaultContext = context.appl
         JSONObject().put("action", action).put("conversationId", conversationId)
     )
 
-    suspend fun createDepartmentConversation(recipientRole: String, subject: String, body: String) = post(
+    suspend fun messageContacts(query: String = ""): JSONArray =
+        execute(Request.Builder()
+            .url("$base/api/workspace/messages?contacts=1&q=${Uri.encode(query.trim())}")
+            .get().build()).optJSONArray("contacts") ?: JSONArray()
+
+    suspend fun createConversation(recipientType: String, recipientId: String, subject: String, body: String) = post(
         "$base/api/workspace/messages",
         JSONObject().put("action", "CREATE")
-            .put("recipientType", "DEPARTMENT")
-            .put("recipientId", recipientRole)
+            .put("recipientType", recipientType)
+            .put("recipientId", recipientId)
             .put("subject", subject.trim())
             .put("body", body.trim())
     )
+
+    suspend fun createDepartmentConversation(recipientRole: String, subject: String, body: String) =
+        createConversation("DEPARTMENT", recipientRole, subject, body)
 
     suspend fun replyToConversation(conversationId: String, body: String) = post(
         "$base/api/workspace/messages",
