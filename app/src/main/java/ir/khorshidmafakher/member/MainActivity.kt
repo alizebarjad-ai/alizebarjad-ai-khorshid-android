@@ -159,7 +159,7 @@ private fun MemberApp(api: PortalApi) {
                     MemberTab.CONTENT -> MemberContentScreen(api, dashboard) { scope.launch { refreshAll() } }
                     MemberTab.PROJECTS -> ProjectsScreen(projects, api) { scope.launch { refreshAll() } }
                     MemberTab.ACTIVITY -> MemberActivityScreen(api) { scope.launch { refreshAll() } }
-                    MemberTab.PROFILE -> ProfileScreen(api, dashboard) { scope.launch { refreshAll() } }
+                    MemberTab.PROFILE -> ProfileScreen(api, dashboard, onChanged = { scope.launch { refreshAll() } }, onPasswordChanged = { authenticated = false })
                 }
             }
         }
@@ -982,7 +982,7 @@ private fun MemberActivityScreen(api: PortalApi, onChanged: () -> Unit) {
 }
 
 @Composable
-private fun ProfileScreen(api: PortalApi, data: JSONObject, onChanged: () -> Unit) {
+private fun ProfileScreen(api: PortalApi, data: JSONObject, onChanged: () -> Unit, onPasswordChanged: () -> Unit) {
     val member = data.optJSONObject("member") ?: JSONObject()
     val clubs = member.optJSONArray("clubMemberships") ?: JSONArray()
     val availableClubs = data.optJSONArray("availableClubs") ?: JSONArray()
@@ -1005,8 +1005,25 @@ private fun ProfileScreen(api: PortalApi, data: JSONObject, onChanged: () -> Uni
     var clubMessage by remember { mutableStateOf<String?>(null) }
     var clubError by remember { mutableStateOf<String?>(null) }
     var exitMessage by remember { mutableStateOf<String?>(null) }
+    var displayName by remember { mutableStateOf("") }
+    var displayNameBusy by remember { mutableStateOf(false) }
+    var displayNameFeedback by remember { mutableStateOf<String?>(null) }
+    var displayNameError by remember { mutableStateOf<String?>(null) }
+    var showPasswordDialog by remember { mutableStateOf(false) }
+    var currentPassword by remember { mutableStateOf("") }
+    var newPassword by remember { mutableStateOf("") }
+    var confirmPassword by remember { mutableStateOf("") }
+    var passwordBusy by remember { mutableStateOf(false) }
+    var passwordError by remember { mutableStateOf<String?>(null) }
+    var paymentBusyId by remember { mutableStateOf("") }
+    var paymentFeedback by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    LaunchedEffect(Unit) {
+        runCatching { api.accountDisplayName().optString("displayName") }
+            .onSuccess { displayName = it }
+            .onFailure { displayNameError = it.message ?: "دریافت نام نمایشی ناموفق بود." }
+    }
     Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
             contentPadding = PaddingValues(bottom = 24.dp)) {
@@ -1021,6 +1038,31 @@ private fun ProfileScreen(api: PortalApi, data: JSONObject, onChanged: () -> Uni
                         ProfileRow("ایمیل", member.optString("email"))
                         ProfileRow("تلفن", member.optString("phone"))
                         ProfileRow("امتیاز", member.optInt("points", 0).toString())
+                    }
+                }
+            }
+            item {
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("تنظیمات حساب", color = Navy, style = MaterialTheme.typography.titleMedium)
+                        OutlinedTextField(displayName, { displayName = it }, Modifier.fillMaxWidth(),
+                            label = { Text("نام نمایشی حساب (حداکثر ۸۰ نویسه)") }, singleLine = true)
+                        displayNameError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                        displayNameFeedback?.let { Text(it, color = Navy) }
+                        Button(enabled = !displayNameBusy && displayName.length <= 80, onClick = {
+                            scope.launch {
+                                displayNameBusy = true; displayNameError = null; displayNameFeedback = null
+                                runCatching { api.updateDisplayName(displayName) }
+                                    .onSuccess { displayNameFeedback = "نام نمایشی ذخیره شد." }
+                                    .onFailure { displayNameError = it.message ?: "ذخیره نام نمایشی ناموفق بود." }
+                                displayNameBusy = false
+                            }
+                        }, modifier = Modifier.fillMaxWidth()) {
+                            Text(if (displayNameBusy) "در حال ذخیره..." else "ذخیره نام نمایشی")
+                        }
+                        OutlinedButton(onClick = { showPasswordDialog = true; passwordError = null }, modifier = Modifier.fillMaxWidth()) {
+                            Text("تغییر گذرواژه")
+                        }
                     }
                 }
             }
@@ -1135,10 +1177,31 @@ private fun ProfileScreen(api: PortalApi, data: JSONObject, onChanged: () -> Uni
                         ProfileRow("مبلغ (تومان)", invoice.optString("amountToman"))
                         ProfileRow("وضعیت", invoice.optString("status"))
                         ProfileRow("اعتبار تا", invoice.optString("validUntil"))
+                        val invoiceId = invoice.optString("id")
+                        if (paymentGatewayReady && invoice.optString("status") == "PENDING") {
+                            Button(enabled = paymentBusyId.isBlank(), onClick = {
+                                scope.launch {
+                                    paymentBusyId = invoiceId; paymentFeedback = null
+                                    runCatching { api.startMembershipPayment(invoiceId).optString("paymentUrl") }
+                                        .onSuccess { url ->
+                                            if (url.startsWith("https://", ignoreCase = true)) {
+                                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                                                    .onSuccess { paymentFeedback = "صفحه پرداخت در مرورگر باز شد." }
+                                                    .onFailure { paymentFeedback = "بازکردن صفحه پرداخت ناموفق بود." }
+                                            } else paymentFeedback = "پیوند پرداخت معتبر از پورتال دریافت نشد."
+                                        }
+                                        .onFailure { paymentFeedback = it.message ?: "شروع پرداخت ناموفق بود." }
+                                    paymentBusyId = ""
+                                }
+                            }, modifier = Modifier.fillMaxWidth()) {
+                                Text(if (paymentBusyId == invoiceId) "در حال اتصال به درگاه..." else "پرداخت حق عضویت")
+                            }
+                        }
                     }
                 }
             }
-            item { Text(if (paymentGatewayReady) "درگاه پرداخت فعال است." else "دریافت حق عضویت سالانه در حال حاضر از طریق درگاه آنلاین فعال نشده است.", color = Color.Gray, style = MaterialTheme.typography.bodySmall) }
+            paymentFeedback?.let { item { Text(it, color = Navy) } }
+            item { Text(if (paymentGatewayReady) "درگاه پرداخت پورتال فعال است." else "دریافت حق عضویت سالانه در حال حاضر از طریق درگاه آنلاین فعال نشده است.", color = Color.Gray, style = MaterialTheme.typography.bodySmall) }
             item { Text("درخواست خروج از عضویت", style = MaterialTheme.typography.titleLarge, color = Navy) }
             if (exitRequests.length() > 0) item { Text("آخرین درخواست: ${exitRequests.optJSONObject(0)?.optString("createdAt").orEmpty()}", color = Color.Gray, style = MaterialTheme.typography.bodySmall) }
             item {
@@ -1151,6 +1214,35 @@ private fun ProfileScreen(api: PortalApi, data: JSONObject, onChanged: () -> Uni
                 clubError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
         }
+        if (showPasswordDialog) AlertDialog(
+            onDismissRequest = { if (!passwordBusy) showPasswordDialog = false },
+            title = { Text("تغییر گذرواژه") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(currentPassword, { currentPassword = it }, label = { Text("گذرواژه فعلی") }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
+                    OutlinedTextField(newPassword, { newPassword = it }, label = { Text("گذرواژه جدید، حداقل ۱۲ نویسه") }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
+                    OutlinedTextField(confirmPassword, { confirmPassword = it }, label = { Text("تکرار گذرواژه جدید") }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
+                    passwordError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = !passwordBusy && currentPassword.isNotEmpty() && newPassword.length >= 12 && newPassword == confirmPassword,
+                    onClick = {
+                        scope.launch {
+                            passwordBusy = true; passwordError = null
+                            runCatching { api.changePassword(currentPassword, newPassword, confirmPassword) }
+                                .onSuccess {
+                                    showPasswordDialog = false
+                                    currentPassword = ""; newPassword = ""; confirmPassword = ""
+                                    onPasswordChanged()
+                                }
+                                .onFailure { passwordError = it.message ?: "تغییر گذرواژه ناموفق بود." }
+                            passwordBusy = false
+                        }
+                    }) { Text(if (passwordBusy) "در حال تغییر..." else "تغییر گذرواژه") }
+            },
+            dismissButton = { TextButton(enabled = !passwordBusy, onClick = { showPasswordDialog = false }) { Text("انصراف") }
+        )
         if (showUpgradeDialog) AlertDialog(
             onDismissRequest = { if (!upgradeBusy) showUpgradeDialog = false },
             title = { Text("درخواست ارتقای عضویت") },
