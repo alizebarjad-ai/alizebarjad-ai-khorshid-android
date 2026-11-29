@@ -27,6 +27,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import coil.compose.AsyncImage
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.LayoutDirection
@@ -356,12 +358,35 @@ private fun NoticesScreen(notices: JSONArray, data: JSONObject, api: PortalApi, 
 
 @Composable
 private fun NoticeCard(item: JSONObject) {
+    val mediaItems = item.optJSONArray("mediaItems") ?: JSONArray()
+    val firstMediaImage = (0 until mediaItems.length()).asSequence()
+        .mapNotNull { mediaItems.optJSONObject(it) }
+        .firstOrNull { it.optString("kind").equals("image", ignoreCase = true) }
+        ?.optString("url").orEmpty()
+    val rawImage = item.optString("mobileImage")
+        .ifBlank { item.optString("desktopImage") }
+        .ifBlank { item.optString("image") }
+        .ifBlank { firstMediaImage }
+    val imageUrl = when {
+        rawImage.startsWith("https://", ignoreCase = true) -> rawImage
+        rawImage.startsWith("/") && !rawImage.startsWith("//") -> "https://www.khorshid-mafakher.ir$rawImage"
+        else -> ""
+    }
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp)) {
+            if (imageUrl.isNotBlank()) {
+                AsyncImage(
+                    model = imageUrl,
+                    contentDescription = item.optString("imageAlt").ifBlank { item.optString("title") },
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 230.dp),
+                    contentScale = ContentScale.Crop
+                )
+                Spacer(Modifier.height(10.dp))
+            }
             Text(item.optString("title").ifBlank { "اطلاعیه" }, style = MaterialTheme.typography.titleMedium, color = Navy)
             Spacer(Modifier.height(6.dp))
             Text(item.optString("body").ifBlank { item.optString("content") })
-            val date = item.optString("publishedAt").ifBlank { item.optString("createdAt") }
+            val date = item.optString("publishAt").ifBlank { item.optString("publishedAt") }.ifBlank { item.optString("createdAt") }
             if (date.isNotBlank()) { Spacer(Modifier.height(6.dp)); Text(date, style = MaterialTheme.typography.labelSmall, color = Color.Gray) }
         }
     }
