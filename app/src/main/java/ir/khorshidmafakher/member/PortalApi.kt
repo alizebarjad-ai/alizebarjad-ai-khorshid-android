@@ -139,9 +139,32 @@ class PortalApi(context: Context) {
         extractNotices(execute(Request.Builder()
             .url("https://www.khorshid-mafakher.ir/api/public/portal-notices")
             .get().build()))
-    suspend fun conversations(): JSONArray =
-        execute(Request.Builder().url("$base/api/workspace/member?summary=conversations").get().build())
+    suspend fun conversations(folder: String = "inbox"): JSONArray {
+        val legacy = execute(Request.Builder().url("$base/api/workspace/member?summary=conversations").get().build())
             .optJSONArray("conversations") ?: JSONArray()
+        val allPayload = execute(Request.Builder().url("$base/api/workspace/messages?folder=all").get().build())
+        val allRows = allPayload.optJSONArray("conversations") ?: JSONArray()
+        val folderPayload = execute(Request.Builder().url("$base/api/workspace/messages?folder=$folder").get().build())
+        val folderRows = folderPayload.optJSONArray("conversations") ?: JSONArray()
+        val visibleIds = (0 until folderRows.length()).mapNotNull {
+            folderRows.optJSONObject(it)?.optString("id")?.takeIf(String::isNotBlank)
+        }.toSet()
+        val allIds = (0 until allRows.length()).mapNotNull {
+            allRows.optJSONObject(it)?.optString("id")?.takeIf(String::isNotBlank)
+        }.toSet()
+        val result = JSONArray()
+        for (index in 0 until legacy.length()) {
+            val item = legacy.optJSONObject(index) ?: continue
+            val id = item.optString("id")
+            if (id in visibleIds && id in allIds) result.put(item)
+        }
+        return result
+    }
+
+    suspend fun conversationAction(action: String, conversationId: String) = post(
+        "$base/api/workspace/messages",
+        JSONObject().put("action", action).put("conversationId", conversationId)
+    )
     suspend fun projects(): JSONArray =
         execute(Request.Builder().url("$base/api/projects").get().build()).optJSONArray("projects") ?: JSONArray()
 
