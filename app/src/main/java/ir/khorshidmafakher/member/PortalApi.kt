@@ -144,30 +144,36 @@ class PortalApi(context: Context) {\n    private val vaultContext = context.appl
             .url("https://www.khorshid-mafakher.ir/api/public/portal-notices")
             .get().build()))
     suspend fun conversations(folder: String = "inbox"): JSONArray {
-        val legacy = execute(Request.Builder().url("$base/api/workspace/member?summary=conversations").get().build())
-            .optJSONArray("conversations") ?: JSONArray()
-        val allPayload = execute(Request.Builder().url("$base/api/workspace/messages?folder=all").get().build())
-        val allRows = allPayload.optJSONArray("conversations") ?: JSONArray()
-        val folderPayload = execute(Request.Builder().url("$base/api/workspace/messages?folder=$folder").get().build())
-        val folderRows = folderPayload.optJSONArray("conversations") ?: JSONArray()
-        val visibleIds = (0 until folderRows.length()).mapNotNull {
-            folderRows.optJSONObject(it)?.optString("id")?.takeIf(String::isNotBlank)
-        }.toSet()
-        val allIds = (0 until allRows.length()).mapNotNull {
-            allRows.optJSONObject(it)?.optString("id")?.takeIf(String::isNotBlank)
-        }.toSet()
-        val result = JSONArray()
-        for (index in 0 until legacy.length()) {
-            val item = legacy.optJSONObject(index) ?: continue
-            val id = item.optString("id")
-            if (id in visibleIds && id in allIds) result.put(item)
-        }
-        return result
+        val payload = execute(Request.Builder()
+            .url("$base/api/workspace/messages?folder=$folder")
+            .get().build())
+        return payload.optJSONArray("conversations") ?: JSONArray()
     }
+
+    suspend fun conversationDetail(conversationId: String): JSONObject =
+        execute(Request.Builder()
+            .url("$base/api/workspace/messages?id=$conversationId")
+            .get().build()).optJSONObject("conversation") ?: JSONObject()
 
     suspend fun conversationAction(action: String, conversationId: String) = post(
         "$base/api/workspace/messages",
         JSONObject().put("action", action).put("conversationId", conversationId)
+    )
+
+    suspend fun createDepartmentConversation(recipientRole: String, subject: String, body: String) = post(
+        "$base/api/workspace/messages",
+        JSONObject().put("action", "CREATE")
+            .put("recipientType", "DEPARTMENT")
+            .put("recipientId", recipientRole)
+            .put("subject", subject.trim())
+            .put("body", body.trim())
+    )
+
+    suspend fun replyToConversation(conversationId: String, body: String) = post(
+        "$base/api/workspace/messages",
+        JSONObject().put("action", "REPLY")
+            .put("conversationId", conversationId)
+            .put("body", body.trim())
     )
     suspend fun submitMemberContent(title: String, contentType: String, body: String): String {
         val response = post("$base/api/workspace/member", JSONObject()
@@ -212,17 +218,13 @@ class PortalApi(context: Context) {\n    private val vaultContext = context.appl
     suspend fun projects(): JSONArray =
         execute(Request.Builder().url("$base/api/projects").get().build()).optJSONArray("projects") ?: JSONArray()
 
-    suspend fun sendMessage(recipientRole: String, body: String) = post(
-        "$base/api/workspace/member",
-        JSONObject().put("action", "SEND_DEPARTMENT_MESSAGE")
-            .put("recipientRole", recipientRole).put("body", body)
-    )
+    @Deprecated("Use createDepartmentConversation with subject")
+    suspend fun sendMessage(recipientRole: String, body: String) =
+        createDepartmentConversation(recipientRole, "پیام عضو", body)
 
-    suspend fun reply(conversationId: String, body: String) = post(
-        "$base/api/workspace/member",
-        JSONObject().put("action", "REPLY_MEMBER_CONVERSATION")
-            .put("conversationId", conversationId).put("body", body)
-    )
+    @Deprecated("Use replyToConversation")
+    suspend fun reply(conversationId: String, body: String) =
+        replyToConversation(conversationId, body)
 
     suspend fun requestClubMembership(clubId: String) = post(
         "$base/api/workspace/member",
