@@ -150,7 +150,7 @@ private fun MemberApp(api: PortalApi) {
                 } else when (selectedTab) {
                     MemberTab.HOME -> DashboardScreen(dashboard, notices, conversations.length(), projects.length(),
                         onRefresh = { scope.launch { refreshAll() } })
-                    MemberTab.NOTICES -> NoticesScreen(notices, dashboard, api) { scope.launch { refreshAll() } }
+                    MemberTab.NOTICES -> NoticesScreen(notices) { scope.launch { refreshAll() } }
                     MemberTab.MESSAGES -> MessagesScreen(conversations, api) { scope.launch { refreshAll() } }
                     MemberTab.PROJECTS -> ProjectsScreen(projects, api) { scope.launch { refreshAll() } }
                     MemberTab.ACTIVITY -> MemberActivityScreen(api) { scope.launch { refreshAll() } }
@@ -306,22 +306,14 @@ private fun MetricCard(title: String, value: String, modifier: Modifier = Modifi
 }
 
 @Composable
-private fun NoticesScreen(notices: JSONArray, data: JSONObject, api: PortalApi, onChanged: () -> Unit) {
-    var refreshing by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
+private fun NoticesScreen(notices: JSONArray, onChanged: () -> Unit) {
     LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
         contentPadding = PaddingValues(bottom = 20.dp)) {
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically) {
                 Text("اطلاعیه‌ها", style = MaterialTheme.typography.headlineSmall, color = Navy)
-                TextButton(enabled = !refreshing, onClick = {
-                    scope.launch {
-                        refreshing = true
-                        onChanged()
-                        refreshing = false
-                    }
-                }) { Text(if (refreshing) "در حال دریافت..." else "به‌روزرسانی") }
+                TextButton(onClick = onChanged) { Text("به‌روزرسانی") }
             }
         }
         item { Text("اطلاعیه‌های منتشرشده در پورتال و وب‌سایت خورشید مفاخر", color = Color.DarkGray) }
