@@ -1241,7 +1241,7 @@ private fun ProfileScreen(api: PortalApi, data: JSONObject, onChanged: () -> Uni
                         }
                     }) { Text(if (passwordBusy) "در حال تغییر..." else "تغییر گذرواژه") }
             },
-            dismissButton = { TextButton(enabled = !passwordBusy, onClick = { showPasswordDialog = false }) { Text("انصراف") }
+            dismissButton = { TextButton(enabled = !passwordBusy, onClick = { showPasswordDialog = false }) { Text("انصراف") } }
         )
         if (showUpgradeDialog) AlertDialog(
             onDismissRequest = { if (!upgradeBusy) showUpgradeDialog = false },
@@ -1273,7 +1273,7 @@ private fun ProfileScreen(api: PortalApi, data: JSONObject, onChanged: () -> Uni
                     }
                 }) { Text(if (upgradeBusy) "در حال ارسال..." else "ثبت درخواست") }
             },
-            dismissButton = { TextButton(enabled = !upgradeBusy, onClick = { showUpgradeDialog = false }) { Text("انصراف") }
+            dismissButton = { TextButton(enabled = !upgradeBusy, onClick = { showUpgradeDialog = false }) { Text("انصراف") } }
         )
         if (showExitDialog) AlertDialog(
             onDismissRequest = { if (!exitBusy) showExitDialog = false },
