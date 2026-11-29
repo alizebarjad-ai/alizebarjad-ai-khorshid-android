@@ -381,21 +381,49 @@ private fun MessagesScreen(conversationItems: JSONArray, api: PortalApi, onChang
     var replyBody by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var feedback by remember { mutableStateOf<String?>(null) }
+    var folder by remember { mutableStateOf("inbox") }
+    var visibleConversations by remember(conversationItems) { mutableStateOf(conversationItems) }
+    var pendingDeleteId by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val recipientOptions = listOf(
         "MEMBERS_DEPUTY" to "معاونت اعضا", "ARTS_DEPUTY" to "معاونت هنری",
         "CSR_DEPUTY" to "معاونت اجتماعی", "EDUCATION_DEPUTY" to "معاونت آموزش",
         "ECONOMIC_DEPUTY" to "معاونت اقتصادی", "MEDIA_DEPUTY" to "معاونت رسانه", "OWNER" to "مدیریت پورتال"
     )
+    suspend fun reloadFolder() { visibleConversations = api.conversations(folder) }
+
     LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
         contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("مکاتبات", style = MaterialTheme.typography.headlineSmall, color = Navy)
+                Text("پیام‌ها و مکاتبات", style = MaterialTheme.typography.headlineSmall, color = Navy)
+                TextButton(enabled = !busy, onClick = {
+                    scope.launch {
+                        busy = true
+                        runCatching { reloadFolder() }.onFailure { feedback = it.message ?: "دریافت پیام‌ها ناموفق بود." }
+                        busy = false
+                    }
+                }) { Text("به‌روزرسانی") }
+            }
+        }
+        item {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(selected = folder == "inbox", onClick = {
+                    folder = "inbox"
+                    scope.launch { runCatching { reloadFolder() }.onFailure { feedback = it.message } }
+                }, label = { Text("صندوق ورودی") })
+                FilterChip(selected = folder == "archived", onClick = {
+                    folder = "archived"
+                    scope.launch { runCatching { reloadFolder() }.onFailure { feedback = it.message } }
+                }, label = { Text("بایگانی") })
+            }
+        }
+        if (folder == "inbox") item {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 Button(onClick = { showNew = !showNew }) { Text(if (showNew) "بستن فرم" else "پیام جدید") }
             }
         }
-        if (showNew) item {
+        if (showNew && folder == "inbox") item {
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("ارسال پیام به", style = MaterialTheme.typography.titleMedium)
@@ -405,13 +433,12 @@ private fun MessagesScreen(conversationItems: JSONArray, api: PortalApi, onChang
                             Text(label)
                         }
                     }
-                    OutlinedTextField(newBody, { newBody = it }, Modifier.fillMaxWidth(),
-                        label = { Text("متن پیام") }, minLines = 3)
+                    OutlinedTextField(newBody, { newBody = it }, Modifier.fillMaxWidth(), label = { Text("متن پیام") }, minLines = 3)
                     Button(enabled = !busy && newBody.trim().length >= 3, onClick = {
                         scope.launch {
                             busy = true; feedback = null
                             runCatching { api.sendMessage(recipient, newBody.trim()) }
-                                .onSuccess { newBody = ""; showNew = false; feedback = "پیام ارسال شد."; onChanged() }
+                                .onSuccess { newBody = ""; showNew = false; feedback = "پیام ارسال شد."; reloadFolder() }
                                 .onFailure { feedback = it.message }
                             busy = false
                         }
@@ -420,8 +447,10 @@ private fun MessagesScreen(conversationItems: JSONArray, api: PortalApi, onChang
             }
         }
         feedback?.let { message -> item { Text(message, color = Navy) } }
-        if (conversationItems.length() == 0) item { EmptyCard("هنوز مکاتبه‌ای ثبت نکرده‌اید.") }
-        items(conversationItems.takeObjects(), key = { it.optString("id") }) { conversation ->
+        if (visibleConversations.length() == 0) item {
+            EmptyCard(if (folder == "archived") "پیامی در بایگانی ندارید." else "هنوز مکاتبه‌ای ثبت نکرده‌اید.")
+        }
+        items(visibleConversations.takeObjects(), key = { it.optString("id") }) { conversation ->
             val id = conversation.optString("id")
             val messages = conversation.optJSONArray("messages") ?: JSONArray()
             Card(Modifier.fillMaxWidth()) {
@@ -432,30 +461,71 @@ private fun MessagesScreen(conversationItems: JSONArray, api: PortalApi, onChang
                     for (index in 0 until messages.length()) {
                         val message = messages.optJSONObject(index) ?: continue
                         Divider()
-                        Text(if (message.optString("senderType") == "MEMBER") "شما" else "پاسخ سازمان",
-                            style = MaterialTheme.typography.labelMedium, color = Gold)
+                        Text(if (message.optString("senderType") == "MEMBER") "شما" else "پاسخ سازمان", style = MaterialTheme.typography.labelMedium, color = Gold)
                         Text(message.optString("body"))
                     }
                     TextButton(onClick = { expandedId = if (expandedId == id) "" else id }) {
                         Text(if (expandedId == id) "بستن پاسخ" else "پاسخ به مکاتبه")
                     }
                     if (expandedId == id && conversation.optString("status") != "CLOSED") {
-                        OutlinedTextField(replyBody, { replyBody = it }, Modifier.fillMaxWidth(),
-                            label = { Text("متن پاسخ") }, minLines = 2)
+                        OutlinedTextField(replyBody, { replyBody = it }, Modifier.fillMaxWidth(), label = { Text("متن پاسخ") }, minLines = 2)
                         Button(enabled = !busy && replyBody.trim().length >= 2, onClick = {
                             scope.launch {
                                 busy = true; feedback = null
                                 runCatching { api.reply(id, replyBody.trim()) }
-                                    .onSuccess { replyBody = ""; expandedId = ""; feedback = "پاسخ ارسال شد."; onChanged() }
+                                    .onSuccess { replyBody = ""; expandedId = ""; feedback = "پاسخ ارسال شد."; reloadFolder() }
                                     .onFailure { feedback = it.message }
                                 busy = false
                             }
-                        }) { Text("ارسال پاسخ") }
+                        }) { Text(if (busy) "در حال ارسال..." else "ارسال پاسخ") }
+                    }
+                    Divider()
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (folder == "inbox") {
+                            OutlinedButton(enabled = !busy, onClick = {
+                                scope.launch {
+                                    busy = true; feedback = null
+                                    runCatching { api.conversationAction("ARCHIVE", id) }
+                                        .onSuccess { feedback = "مکاتبه به بایگانی منتقل شد."; reloadFolder() }
+                                        .onFailure { feedback = it.message ?: "بایگانی انجام نشد." }
+                                    busy = false
+                                }
+                            }) { Text("بایگانی") }
+                        } else {
+                            OutlinedButton(enabled = !busy, onClick = {
+                                scope.launch {
+                                    busy = true; feedback = null
+                                    runCatching { api.conversationAction("RESTORE", id) }
+                                        .onSuccess { feedback = "مکاتبه به صندوق ورودی بازگردانده شد."; reloadFolder() }
+                                        .onFailure { feedback = it.message ?: "بازگردانی انجام نشد." }
+                                    busy = false
+                                }
+                            }) { Text("بازگردانی") }
+                        }
+                        TextButton(enabled = !busy, onClick = { pendingDeleteId = id }) { Text("حذف") }
                     }
                 }
             }
         }
     }
+
+    if (pendingDeleteId.isNotBlank()) AlertDialog(
+        onDismissRequest = { if (!busy) pendingDeleteId = "" },
+        title = { Text("حذف مکاتبه") },
+        text = { Text("این مکاتبه فقط از حساب شما حذف می‌شود و برای طرف مقابل باقی می‌ماند. پس از حذف، در اپ قابل بازیابی نیست.") },
+        confirmButton = {
+            TextButton(enabled = !busy, onClick = {
+                scope.launch {
+                    busy = true; feedback = null
+                    runCatching { api.conversationAction("DELETE", pendingDeleteId) }
+                        .onSuccess { pendingDeleteId = ""; feedback = "مکاتبه از حساب شما حذف شد."; reloadFolder() }
+                        .onFailure { feedback = it.message ?: "حذف مکاتبه ناموفق بود." }
+                    busy = false
+                }
+            }) { Text(if (busy) "در حال حذف..." else "حذف مکاتبه") }
+        },
+        dismissButton = { TextButton(enabled = !busy, onClick = { pendingDeleteId = "" }) { Text("انصراف") } }
+    )
 }
 
 @Composable
