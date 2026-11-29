@@ -72,7 +72,8 @@ private class SessionCookieVault(context: Context) {
     fun clear() { prefs.edit().remove("cookie").apply() }
 }
 
-class PortalApi(context: Context) {\n    private val vaultContext = context.applicationContext
+class PortalApi(context: Context) {
+    private val vaultContext = context.applicationContext
     private val base = "https://portal.khorshid-mafakher.ir"
     private val vault = SessionCookieVault(context.applicationContext)
     private val cookieJar = object : CookieJar {
