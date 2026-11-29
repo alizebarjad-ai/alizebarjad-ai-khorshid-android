@@ -881,20 +881,29 @@ private fun NetworkEntryCard() {
 }
 
 internal fun mergeNotices(vararg sources: JSONArray): JSONArray {
-    val merged = LinkedHashMap<String, JSONObject>()
+    val byId = LinkedHashMap<String, JSONObject>()
     for (source in sources) {
         for (index in 0 until source.length()) {
             val item = source.optJSONObject(index) ?: continue
+            val id = item.optString("id")
             val title = item.optString("title").trim()
             val published = item.optString("publishAt").ifBlank { item.optString("publishedAt") }
                 .ifBlank { item.optString("createdAt") }
-            val contentKey = if (title.isNotBlank()) "content:${title.lowercase()}|$published" else ""
-            val idKey = item.optString("id").takeIf { it.isNotBlank() }?.let { "id:$it" }
-            val key = contentKey.ifBlank { idKey.orEmpty() }
-            if (key.isNotBlank()) merged[key] = item
+            val body = item.optString("body").ifBlank { item.optString("content") }
+            val key = id.ifBlank { title + "|" + published + "|" + body }
+            if (key.isNotBlank()) byId[key] = item
         }
     }
-    return JSONArray(merged.values.toList())
+    val byContent = LinkedHashMap<String, JSONObject>()
+    for (item in byId.values) {
+        val title = item.optString("title").trim().lowercase()
+        val published = item.optString("publishAt").ifBlank { item.optString("publishedAt") }
+            .ifBlank { item.optString("createdAt") }
+        val body = item.optString("body").ifBlank { item.optString("content") }.trim()
+        val key = title + "|" + published + "|" + body
+        if (title.isNotBlank()) byContent[key] = item
+    }
+    return JSONArray(byContent.values.toList())
 }
 
 internal fun isMessageNotification(item: JSONObject): Boolean {
