@@ -19,6 +19,7 @@ import okhttp3.MultipartBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
+import java.io.ByteArrayOutputStream
 import java.security.KeyStore
 import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
@@ -185,11 +186,21 @@ class PortalApi(context: Context) {\n    private val vaultContext = context.appl
         val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
             if (cursor.moveToFirst()) cursor.getString(0) else null
         } ?: "attachment"
-        val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
-            ?: throw PortalException(400, "FILE_READ_FAILED", "خواندن فایل انتخاب‌شده ناموفق بود.")
-        if (bytes.isEmpty() || bytes.size > 4 * 1024 * 1024) {
-            throw PortalException(413, "FILE_TOO_LARGE", "حجم هر فایل باید حداکثر ۴ مگابایت باشد.")
-        }
+        val maxBytes = 4 * 1024 * 1024
+        val bytes = resolver.openInputStream(uri)?.use { input ->
+            val output = ByteArrayOutputStream()
+            val buffer = ByteArray(8192)
+            var total = 0
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                total += read
+                if (total > maxBytes) throw PortalException(413, "FILE_TOO_LARGE", "حجم هر فایل باید حداکثر ۴ مگابایت باشد.")
+                output.write(buffer, 0, read)
+            }
+            output.toByteArray()
+        } ?: throw PortalException(400, "FILE_READ_FAILED", "خواندن فایل انتخاب‌شده ناموفق بود.")
+        if (bytes.isEmpty()) throw PortalException(400, "FILE_EMPTY", "فایل انتخاب‌شده خالی است.")
         val multipart = MultipartBody.Builder().setType(MultipartBody.FORM)
             .addFormDataPart("contentSubmissionId", submissionId)
             .addFormDataPart("category", category)
