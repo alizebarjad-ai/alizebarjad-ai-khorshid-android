@@ -465,19 +465,21 @@ private fun MessagesScreen(conversationItems: JSONArray, api: PortalApi, onChang
                     Text(conversation.optString("subject").ifBlank { "مکاتبه با ${recipientOptions.firstOrNull { it.first == conversation.optString("recipientRole") }?.second ?: "واحد سازمانی"}" },
                         style = MaterialTheme.typography.titleMedium, color = Navy)
                     Text("وضعیت: ${conversation.optString("status").ifBlank { "ثبت‌شده" }}", style = MaterialTheme.typography.labelSmall)
-                    for (index in 0 until messages.length()) {
-                        val message = messages.optJSONObject(index) ?: continue
-                        Divider()
-                        val senderId = message.optString("senderAccountId")
-                        val currentId = conversation.optString("currentAccountId")
-                        val sender = message.optJSONObject("sender") ?: JSONObject()
-                        val senderLabel = if (senderId.isNotBlank() && senderId == currentId) "شما"
-                            else sender.optJSONObject("member")?.optString("fullName").orEmpty()
-                                .ifBlank { sender.optString("displayName") }
-                                .ifBlank { sender.optString("username") }
-                                .ifBlank { "پاسخ سازمان" }
-                        Text(senderLabel, style = MaterialTheme.typography.labelMedium, color = Gold)
-                        Text(message.optString("body"))
+                    if (expandedId == id) {
+                        for (index in 0 until messages.length()) {
+                            val message = messages.optJSONObject(index) ?: continue
+                            Divider()
+                            val senderId = message.optString("senderAccountId")
+                            val currentId = conversation.optString("currentAccountId")
+                            val sender = message.optJSONObject("sender") ?: JSONObject()
+                            val senderLabel = if (senderId.isNotBlank() && senderId == currentId) "شما"
+                                else sender.optJSONObject("member")?.optString("fullName").orEmpty()
+                                    .ifBlank { sender.optString("displayName") }
+                                    .ifBlank { sender.optString("username") }
+                                    .ifBlank { "پاسخ سازمان" }
+                            Text(senderLabel, style = MaterialTheme.typography.labelMedium, color = Gold)
+                            Text(message.optString("body"))
+                        }
                     }
                     val contactLabel = conversation.optJSONObject("contact")?.optString("label").orEmpty()
                     if (contactLabel.isNotBlank()) Text("مخاطب: $contactLabel", color = Color.Gray, style = MaterialTheme.typography.bodySmall)
@@ -497,7 +499,10 @@ private fun MessagesScreen(conversationItems: JSONArray, api: PortalApi, onChang
                                     val updated = JSONArray()
                                     for (i in 0 until visibleConversations.length()) {
                                         val current = visibleConversations.optJSONObject(i) ?: continue
-                                        updated.put(if (current.optString("id") == id) detail else current)
+                                        if (current.optString("id") == id) {
+                                            detail.put("contact", current.optJSONObject("contact") ?: JSONObject())
+                                            updated.put(detail)
+                                        } else updated.put(current)
                                     }
                                     visibleConversations = updated
                                     api.conversationAction("MARK_READ", id)
