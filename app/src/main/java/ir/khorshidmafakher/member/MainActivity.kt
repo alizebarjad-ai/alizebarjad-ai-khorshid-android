@@ -156,7 +156,7 @@ private fun MemberApp(api: PortalApi) {
                         onRefresh = { scope.launch { refreshAll() } })
                     MemberTab.NOTICES -> NoticesScreen(notices, dashboard, api) { scope.launch { refreshAll() } }
                     MemberTab.MESSAGES -> MessagesScreen(conversations, api) { scope.launch { refreshAll() } }
-                    MemberTab.CONTENT -> MemberContentScreen(api) { scope.launch { refreshAll() } }
+                    MemberTab.CONTENT -> MemberContentScreen(api, dashboard) { scope.launch { refreshAll() } }
                     MemberTab.PROJECTS -> ProjectsScreen(projects, api) { scope.launch { refreshAll() } }
                     MemberTab.ACTIVITY -> MemberActivityScreen(api) { scope.launch { refreshAll() } }
                     MemberTab.PROFILE -> ProfileScreen(api, dashboard) { scope.launch { refreshAll() } }
@@ -615,10 +615,11 @@ private fun MessagesScreen(conversationItems: JSONArray, api: PortalApi, onChang
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MemberContentScreen(api: PortalApi, onChanged: () -> Unit) {
+private fun MemberContentScreen(api: PortalApi, dashboard: JSONObject, onChanged: () -> Unit) {
     var title by remember { mutableStateOf("") }
     var contentType by remember { mutableStateOf("TEXT") }
     var body by remember { mutableStateOf("") }
+    var editingSubmissionId by remember { mutableStateOf("") }
     var files by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var busy by remember { mutableStateOf(false) }
     var feedback by remember { mutableStateOf<String?>(null) }
@@ -629,8 +630,65 @@ private fun MemberContentScreen(api: PortalApi, onChanged: () -> Unit) {
         contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
             Text("ارسال محتوا", style = MaterialTheme.typography.headlineSmall, color = Navy)
-            Text("محتوا برای بررسی معاونت رسانه ارسال می‌شود. نتیجه و وضعیت بررسی از طریق پورتال قابل پیگیری است.",
+            Text("محتوا برای بررسی معاونت رسانه ارسال می‌شود. وضعیت و نظر بررسی‌کننده در همین بخش نمایش داده می‌شود.",
                 color = Color.Gray, style = MaterialTheme.typography.bodyMedium)
+        }
+        val member = dashboard.optJSONObject("member") ?: JSONObject()
+        val submissions = member.optJSONArray("contentSubmissions") ?: JSONArray()
+        item { Text("سوابق محتوای ارسالی", style = MaterialTheme.typography.titleLarge, color = Navy) }
+        if (submissions.length() == 0) item { EmptyCard("هنوز محتوایی ارسال نکرده‌اید.") }
+        items(submissions.takeObjects(), key = { it.optString("id") }) { submission ->
+            val id = submission.optString("id")
+            val status = when (submission.optString("status")) {
+                "SUBMITTED" -> "در انتظار بررسی"
+                "NEEDS_CORRECTION" -> "نیازمند اصلاح"
+                "APPROVED" -> "تأییدشده"
+                "REJECTED" -> "ردشده"
+                "PUBLISHED" -> "منتشرشده"
+                else -> submission.optString("status").ifBlank { "ثبت‌شده" }
+            }
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text(submission.optString("title"), color = Navy, style = MaterialTheme.typography.titleMedium)
+                    Text("وضعیت: $status")
+                    Text("نوع: ${submission.optString("contentType")} · پیوست‌ها: ${submission.optJSONArray("files")?.length() ?: 0}",
+                        color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+                    submission.optString("reviewReason").takeIf { it.isNotBlank() }?.let {
+                        Text("نظر بررسی‌کننده: $it", color = Color(0xFF9C2F25))
+                    }
+                    if (submission.optString("status") == "NEEDS_CORRECTION") {
+                        OutlinedButton(onClick = {
+                            editingSubmissionId = id
+                            title = submission.optString("title")
+                            contentType = submission.optString("contentType").ifBlank { "TEXT" }
+                            body = submission.optString("body")
+                            files = emptyList()
+                            feedback = "اطلاعات را اصلاح کنید و برای ارسال مجدد، فایل‌های لازم را دوباره انتخاب کنید."
+                        }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("اصلاح و ارسال مجدد") }
+                    }
+                    if (submission.optString("status") == "APPROVED" &&
+                        submission.optString("pointsRequestStatus") !in listOf("PENDING", "APPROVED")) {
+                        TextButton(enabled = !busy, onClick = {
+                            scope.launch {
+                                busy = true
+                                runCatching { api.requestContentPoints(id, "درخواست بررسی و اختصاص امتیاز برای محتوای تأییدشده") }
+                                    .onSuccess { feedback = "درخواست بررسی امتیاز ثبت شد."; onChanged() }
+                                    .onFailure { error = it.message ?: "درخواست امتیاز ثبت نشد." }
+                                busy = false
+                            }
+                        }) { Text("درخواست بررسی امتیاز") }
+                    }
+                    TextButton(enabled = !busy, onClick = {
+                        scope.launch {
+                            busy = true
+                            runCatching { api.archiveMemberContent(id) }
+                                .onSuccess { feedback = "محتوا بایگانی شد."; onChanged() }
+                                .onFailure { error = it.message ?: "بایگانی محتوا ناموفق بود." }
+                            busy = false
+                        }
+                    }) { Text("بایگانی محتوا") }
+                }
+            }
         }
         item {
             Card(Modifier.fillMaxWidth()) {
@@ -664,12 +722,19 @@ private fun MemberContentScreen(api: PortalApi, onChanged: () -> Unit) {
                             scope.launch {
                                 busy = true; error = null; feedback = null
                                 try {
-                                    val id = api.submitMemberContent(title, contentType, body)
+                                    val isResubmission = editingSubmissionId.isNotBlank()
+                                    val id = if (!isResubmission) {
+                                        api.submitMemberContent(title, contentType, body)
+                                    } else {
+                                        api.resubmitMemberContent(editingSubmissionId, title, contentType, body)
+                                        editingSubmissionId
+                                    }
                                     files.forEach { uri ->
                                         api.uploadMemberContentFile(id, uri, if (contentType == "IMAGE") "IMAGE" else "VIDEO")
                                     }
-                                    title = ""; body = ""; files = emptyList()
-                                    feedback = "محتوا با موفقیت ارسال شد و برای بررسی به معاونت رسانه ارجاع شد."
+                                    title = ""; body = ""; files = emptyList(); editingSubmissionId = ""
+                                    feedback = if (!isResubmission) "محتوا با موفقیت ارسال شد و برای بررسی به معاونت رسانه ارجاع شد."
+                                        else "محتوا برای بررسی مجدد ارسال شد."
                                     onChanged()
                                 } catch (e: Exception) {
                                     error = e.message ?: "ارسال محتوا کامل نشد. اتصال و فایل‌های انتخاب‌شده را بررسی کنید."
@@ -677,12 +742,12 @@ private fun MemberContentScreen(api: PortalApi, onChanged: () -> Unit) {
                                 } finally { busy = false }
                             }
                         }, modifier = Modifier.fillMaxWidth()) {
-                        Text(if (busy) "در حال ارسال محتوا..." else "ارسال برای بررسی")
+                        Text(if (busy) "در حال ارسال محتوا..." else if (editingSubmissionId.isBlank()) "ارسال برای بررسی" else "ارسال مجدد برای بررسی")
                     }
                 }
             }
         }
-        item { EmptyCard("برای پیگیری وضعیت، مشاهده نظر بررسی‌کننده یا اصلاح محتوای برگشتی، به بخش «ارسال محتوا» در پورتال اعضا مراجعه کنید.") }
+
     }
 }
 
