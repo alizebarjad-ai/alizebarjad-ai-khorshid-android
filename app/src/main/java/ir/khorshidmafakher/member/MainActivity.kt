@@ -504,6 +504,19 @@ private fun MessagesScreen(conversationItems: JSONArray, api: PortalApi, onChang
                     Text(conversation.optString("subject").ifBlank { "مکاتبه با ${recipientOptions.firstOrNull { it.first == conversation.optString("recipientRole") }?.second ?: "واحد سازمانی"}" },
                         style = MaterialTheme.typography.titleMedium, color = Navy)
                     Text("وضعیت: ${conversation.optString("status").ifBlank { "ثبت‌شده" }}", style = MaterialTheme.typography.labelSmall)
+                    val unreadCount = conversation.optInt("unreadCount", 0)
+                    if (unreadCount > 0) {
+                        Text("پیام خوانده‌نشده: ${unreadCount}", color = Color(0xFF9C2F25), style = MaterialTheme.typography.bodySmall)
+                        TextButton(enabled = !busy, onClick = {
+                            scope.launch {
+                                busy = true
+                                runCatching { api.conversationAction("MARK_UNREAD", id) }
+                                    .onSuccess { feedback = "مکاتبه به‌عنوان خوانده‌نشده علامت‌گذاری شد."; reloadFolder() }
+                                    .onFailure { feedback = it.message ?: "تغییر وضعیت خواندن ناموفق بود." }
+                                busy = false
+                            }
+                        }) { Text("علامت‌گذاری به‌عنوان خوانده‌نشده") }
+                    }
                     if (expandedId == id) {
                         for (index in 0 until messages.length()) {
                             val message = messages.optJSONObject(index) ?: continue
