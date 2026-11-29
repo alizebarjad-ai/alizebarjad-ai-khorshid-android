@@ -262,7 +262,7 @@ internal fun extractNotices(payload: JSONObject): JSONArray {
         val title = item.optString("title").ifBlank { item.optString("headline") }.trim()
         val contentValue = item.opt("content")
         val content = when (contentValue) {
-            is JSONArray -> (0 until contentValue.length()).mapNotNull { contentValue.optString(it).takeIf(String::isNotBlank) }.joinToString("\\n\\n")
+            is JSONArray -> (0 until contentValue.length()).mapNotNull { contentValue.optString(it).takeIf(String::isNotBlank) }.joinToString("\n\n")
             is JSONObject -> contentValue.optString("text").ifBlank { contentValue.toString() }
             else -> contentValue?.toString().orEmpty()
         }
