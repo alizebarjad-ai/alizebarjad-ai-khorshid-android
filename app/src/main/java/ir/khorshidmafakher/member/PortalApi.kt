@@ -130,7 +130,13 @@ class PortalApi(context: Context) {
 
     suspend fun dashboard() = execute(Request.Builder().url("$base/api/workspace/member").get().build())
     suspend fun publicNotices(): JSONArray =
-        execute(Request.Builder().url("$base/api/public/notices").get().build()).optJSONArray("notices") ?: JSONArray()
+        extractNotices(execute(Request.Builder().url("$base/api/public/notices").get().build()))
+
+    // Fetch the public website feed directly as a fallback if the portal's server-side proxy fails.
+    suspend fun publicWebsiteNotices(): JSONArray =
+        extractNotices(execute(Request.Builder()
+            .url("https://www.khorshid-mafakher.ir/api/public/portal-notices")
+            .get().build()))
     suspend fun conversations(): JSONArray =
         execute(Request.Builder().url("$base/api/workspace/member?summary=conversations").get().build())
             .optJSONArray("conversations") ?: JSONArray()
@@ -241,3 +247,44 @@ class PortalApi(context: Context) {
 }
 
 class PortalException(val status: Int, val code: String, message: String) : IOException(message)
+
+
+internal fun extractNotices(payload: JSONObject): JSONArray {
+    val data = payload.optJSONObject("data") ?: payload
+    val source = data.optJSONArray("notices")
+        ?: data.optJSONArray("announcements")
+        ?: data.optJSONArray("items")
+        ?: data.optJSONArray("results")
+        ?: JSONArray()
+    val normalized = JSONArray()
+    for (index in 0 until source.length()) {
+        val item = source.optJSONObject(index) ?: continue
+        val title = item.optString("title").ifBlank { item.optString("headline") }.trim()
+        val contentValue = item.opt("content")
+        val content = when (contentValue) {
+            is JSONArray -> (0 until contentValue.length()).mapNotNull { contentValue.optString(it).takeIf(String::isNotBlank) }.joinToString("\\n\\n")
+            is JSONObject -> contentValue.optString("text").ifBlank { contentValue.toString() }
+            else -> contentValue?.toString().orEmpty()
+        }
+        val body = item.optString("body")
+            .ifBlank { content }
+            .ifBlank { item.optString("excerpt") }
+            .ifBlank { item.optString("description") }
+            .ifBlank { item.optString("message") }
+        val publishedAt = item.optString("publishAt")
+            .ifBlank { item.optString("publishedAt") }
+            .ifBlank { item.optString("isoDate") }
+        val createdAt = item.optString("createdAt")
+        val id = item.optString("id").ifBlank { "$title|$publishedAt|$createdAt" }
+        if (title.isNotBlank() || body.isNotBlank()) {
+            normalized.put(JSONObject()
+                .put("id", id)
+                .put("title", title.ifBlank { "اطلاعیه" })
+                .put("body", body)
+                .put("publishAt", publishedAt)
+                .put("publishedAt", publishedAt)
+                .put("createdAt", createdAt))
+        }
+    }
+    return normalized
+}
