@@ -150,7 +150,7 @@ private fun MemberApp(api: PortalApi) {
                 } else when (selectedTab) {
                     MemberTab.HOME -> DashboardScreen(dashboard, notices, conversations.length(), projects.length(),
                         onRefresh = { scope.launch { refreshAll() } })
-                    MemberTab.NOTICES -> NoticesScreen(notices) { scope.launch { refreshAll() } }
+                    MemberTab.NOTICES -> NoticesScreen(notices, dashboard, api) { scope.launch { refreshAll() } }
                     MemberTab.MESSAGES -> MessagesScreen(conversations, api) { scope.launch { refreshAll() } }
                     MemberTab.PROJECTS -> ProjectsScreen(projects, api) { scope.launch { refreshAll() } }
                     MemberTab.ACTIVITY -> MemberActivityScreen(api) { scope.launch { refreshAll() } }
@@ -306,7 +306,11 @@ private fun MetricCard(title: String, value: String, modifier: Modifier = Modifi
 }
 
 @Composable
-private fun NoticesScreen(notices: JSONArray, onChanged: () -> Unit) {
+private fun NoticesScreen(notices: JSONArray, data: JSONObject, api: PortalApi, onChanged: () -> Unit) {
+    val notifications = data.optJSONArray("notifications") ?: JSONArray()
+    val visibleNotifications = notifications.takeObjects().filterNot(::isMessageNotification)
+    var busyId by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
     LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
         contentPadding = PaddingValues(bottom = 20.dp)) {
         item {
@@ -321,6 +325,27 @@ private fun NoticesScreen(notices: JSONArray, onChanged: () -> Unit) {
             EmptyCard("اطلاعیه‌ای برای نمایش دریافت نشد. برای دریافت دوباره، به‌روزرسانی را بزنید.")
         }
         items(notices.takeObjects(), key = { it.optString("id") + it.optString("title") }) { NoticeCard(it) }
+        item { Divider(); Text("اعلان‌های شخصی", style = MaterialTheme.typography.titleLarge, color = Navy) }
+        if (visibleNotifications.isEmpty()) item { EmptyCard("اعلان شخصی جدیدی ندارید.") }
+        items(visibleNotifications, key = { it.optString("id") }) { notification ->
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp)) {
+                    Text(notification.optString("title"), style = MaterialTheme.typography.titleMedium)
+                    Text(notification.optString("body"))
+                    val id = notification.optString("id")
+                    if (id.isNotBlank() && notification.isNull("readAt")) {
+                        TextButton(enabled = busyId != id, onClick = {
+                            scope.launch {
+                                busyId = id
+                                runCatching { api.markNotificationRead(id) }
+                                busyId = ""
+                                onChanged()
+                            }
+                        }) { Text("علامت‌گذاری به‌عنوان خوانده‌شده") }
+                    }
+                }
+            }
+        }
     }
 }
 
