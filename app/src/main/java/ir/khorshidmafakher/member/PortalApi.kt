@@ -413,7 +413,13 @@ internal fun extractNotices(payload: JSONObject): JSONArray {
                 .put("body", body)
                 .put("publishAt", publishedAt)
                 .put("publishedAt", publishedAt)
-                .put("createdAt", createdAt))
+                .put("createdAt", createdAt)
+                .put("image", item.optString("image"))
+                .put("desktopImage", item.optString("desktopImage"))
+                .put("mobileImage", item.optString("mobileImage"))
+                .put("imageAlt", item.optString("imageAlt").ifBlank { title })
+                .put("href", item.optString("href"))
+                .put("mediaItems", item.optJSONArray("mediaItems") ?: JSONArray()))
         }
     }
     return normalized
