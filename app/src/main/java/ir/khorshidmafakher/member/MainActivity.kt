@@ -523,7 +523,7 @@ private fun MessagesScreen(conversationItems: JSONArray, api: PortalApi, onChang
                     val contactLabel = conversation.optJSONObject("contact")?.optString("label").orEmpty()
                     if (contactLabel.isNotBlank()) Text("مخاطب: $contactLabel", color = Color.Gray, style = MaterialTheme.typography.bodySmall)
                     val lastMessage = messages.optJSONObject(0)
-                    if (lastMessage != null && messages.length() == 1) {
+                    if (lastMessage != null && messages.length() == 1 && expandedId != id) {
                         Text(lastMessage.optString("body"), maxLines = 3, style = MaterialTheme.typography.bodyMedium)
                     }
                     TextButton(onClick = {
