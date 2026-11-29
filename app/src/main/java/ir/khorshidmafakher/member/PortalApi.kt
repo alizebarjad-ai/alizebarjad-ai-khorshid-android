@@ -1,6 +1,8 @@
 package ir.khorshidmafakher.member
 
 import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -13,6 +15,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
@@ -68,7 +71,7 @@ private class SessionCookieVault(context: Context) {
     fun clear() { prefs.edit().remove("cookie").apply() }
 }
 
-class PortalApi(context: Context) {
+class PortalApi(context: Context) {\n    private val vaultContext = context.applicationContext
     private val base = "https://portal.khorshid-mafakher.ir"
     private val vault = SessionCookieVault(context.applicationContext)
     private val cookieJar = object : CookieJar {
@@ -165,6 +168,36 @@ class PortalApi(context: Context) {
         "$base/api/workspace/messages",
         JSONObject().put("action", action).put("conversationId", conversationId)
     )
+    suspend fun submitMemberContent(title: String, contentType: String, body: String): String {
+        val response = post("$base/api/workspace/member", JSONObject()
+            .put("action", "CREATE_MEMBER_CONTENT")
+            .put("title", title.trim())
+            .put("contentType", contentType)
+            .put("body", body.trim()))
+        val result = response.optJSONObject("result") ?: response
+        return result.optString("id").takeIf(String::isNotBlank)
+            ?: throw PortalException(500, "CONTENT_ID_MISSING", "پرونده محتوا ایجاد شد اما شناسه آن دریافت نشد.")
+    }
+
+    suspend fun uploadMemberContentFile(submissionId: String, uri: Uri, category: String) = withContext(Dispatchers.IO) {
+        val resolver = vaultContext.contentResolver
+        val mime = resolver.getType(uri) ?: throw PortalException(422, "FILE_TYPE_UNKNOWN", "نوع فایل انتخاب‌شده قابل تشخیص نیست.")
+        val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        } ?: "attachment"
+        val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
+            ?: throw PortalException(400, "FILE_READ_FAILED", "خواندن فایل انتخاب‌شده ناموفق بود.")
+        if (bytes.isEmpty() || bytes.size > 4 * 1024 * 1024) {
+            throw PortalException(413, "FILE_TOO_LARGE", "حجم هر فایل باید حداکثر ۴ مگابایت باشد.")
+        }
+        val multipart = MultipartBody.Builder().setType(MultipartBody.FORM)
+            .addFormDataPart("contentSubmissionId", submissionId)
+            .addFormDataPart("category", category)
+            .addFormDataPart("file", name, bytes.toRequestBody(mime.toMediaType()))
+            .build()
+        execute(Request.Builder().url("$base/api/member/files").post(multipart).build())
+    }
+
     suspend fun projects(): JSONArray =
         execute(Request.Builder().url("$base/api/projects").get().build()).optJSONArray("projects") ?: JSONArray()
 
