@@ -382,6 +382,11 @@ private fun MessagesScreen(conversationItems: JSONArray, api: PortalApi, onChang
     var showNew by remember { mutableStateOf(false) }
     var expandedId by remember { mutableStateOf("") }
     var recipient by remember { mutableStateOf("MEMBERS_DEPUTY") }
+    var recipientType by remember { mutableStateOf("DEPARTMENT") }
+    var recipientId by remember { mutableStateOf("MEMBERS_DEPUTY") }
+    var recipientLabel by remember { mutableStateOf("معاونت اعضا") }
+    var contactSearch by remember { mutableStateOf("") }
+    var contactResults by remember { mutableStateOf(JSONArray()) }
     var newSubject by remember { mutableStateOf("") }
     var newBody by remember { mutableStateOf("") }
     var replyBody by remember { mutableStateOf("") }
@@ -433,10 +438,44 @@ private fun MessagesScreen(conversationItems: JSONArray, api: PortalApi, onChang
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("ارسال پیام به", style = MaterialTheme.typography.titleMedium)
+                    Text("مخاطب انتخاب‌شده: $recipientLabel", color = Gold, style = MaterialTheme.typography.bodyMedium)
+                    OutlinedTextField(contactSearch, { contactSearch = it }, Modifier.fillMaxWidth(),
+                        label = { Text("جست‌وجوی نام یا نام کاربری مخاطب") }, singleLine = true)
+                    OutlinedButton(enabled = !busy && contactSearch.trim().length >= 2, onClick = {
+                        scope.launch {
+                            busy = true
+                            runCatching { api.messageContacts(contactSearch) }
+                                .onSuccess { contactResults = it }
+                                .onFailure { feedback = it.message ?: "جست‌وجوی مخاطب ناموفق بود." }
+                            busy = false
+                        }
+                    }, modifier = Modifier.fillMaxWidth()) { Text("جست‌وجوی مخاطب") }
+                    contactResults.takeObjects().forEach { contact ->
+                        val type = contact.optString("type")
+                        val id = contact.optString("id")
+                        val label = contact.optString("label")
+                        Row(Modifier.fillMaxWidth().clickable {
+                            recipientType = type
+                            recipientId = id
+                            recipientLabel = label
+                            if (type == "DEPARTMENT") recipient = id
+                        }.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(selected = recipientType == type && recipientId == id, onClick = {
+                                recipientType = type; recipientId = id; recipientLabel = label
+                                if (type == "DEPARTMENT") recipient = id
+                            })
+                            Column {
+                                Text(label, style = MaterialTheme.typography.bodyMedium)
+                                Text(contact.optString("subtitle"), color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                    Divider()
+                    Text("واحدهای سازمانی", style = MaterialTheme.typography.titleSmall)
                     OutlinedTextField(newSubject, { newSubject = it }, Modifier.fillMaxWidth(), label = { Text("موضوع مکاتبه") }, singleLine = true)
                     recipientOptions.forEach { (key, label) ->
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { recipient = key }) {
-                            RadioButton(selected = recipient == key, onClick = { recipient = key })
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { recipient = key; recipientType = "DEPARTMENT"; recipientId = key; recipientLabel = label }) {
+                            RadioButton(selected = recipientType == "DEPARTMENT" && recipient == key, onClick = { recipient = key; recipientType = "DEPARTMENT"; recipientId = key; recipientLabel = label })
                             Text(label)
                         }
                     }
@@ -444,7 +483,7 @@ private fun MessagesScreen(conversationItems: JSONArray, api: PortalApi, onChang
                     Button(enabled = !busy && newSubject.trim().length >= 3 && newBody.trim().length >= 3, onClick = {
                         scope.launch {
                             busy = true; feedback = null
-                            runCatching { api.createDepartmentConversation(recipient, newSubject.trim(), newBody.trim()) }
+                            runCatching { api.createConversation(recipientType, recipientId, newSubject.trim(), newBody.trim()) }
                                 .onSuccess { newSubject = ""; newBody = ""; showNew = false; feedback = "پیام ارسال شد."; reloadFolder() }
                                 .onFailure { feedback = it.message }
                             busy = false
