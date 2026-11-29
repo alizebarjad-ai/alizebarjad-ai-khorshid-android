@@ -14,6 +14,14 @@ android {
         versionName = "1.2.0"
     }
     buildFeatures { compose = true }
+    buildTypes {
+        getByName("release") {
+            // Standalone sideload build: signed with the standard debug key.
+            // This is installable but not suitable for Play Store publication.
+            signingConfig = signingConfigs.getByName("debug")
+            isMinifyEnabled = false
+        }
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
