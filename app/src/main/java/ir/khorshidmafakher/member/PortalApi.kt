@@ -194,6 +194,24 @@ class PortalApi(context: Context) {\n    private val vaultContext = context.appl
             ?: throw PortalException(500, "CONTENT_ID_MISSING", "پرونده محتوا ایجاد شد اما شناسه آن دریافت نشد.")
     }
 
+    suspend fun resubmitMemberContent(id: String, title: String, contentType: String, body: String) = post(
+        "$base/api/workspace/member",
+        JSONObject().put("action", "RESUBMIT_MEMBER_CONTENT")
+            .put("id", id).put("title", title.trim())
+            .put("contentType", contentType).put("body", body.trim())
+    )
+
+    suspend fun archiveMemberContent(id: String) = post(
+        "$base/api/workspace/member",
+        JSONObject().put("action", "ARCHIVE_MEMBER_CONTENT").put("id", id)
+    )
+
+    suspend fun requestContentPoints(id: String, reason: String) = post(
+        "$base/api/workspace/member",
+        JSONObject().put("action", "REQUEST_CONTENT_POINTS")
+            .put("id", id).put("reason", reason.trim())
+    )
+
     suspend fun uploadMemberContentFile(submissionId: String, uri: Uri, category: String) = withContext(Dispatchers.IO) {
         val resolver = vaultContext.contentResolver
         val mime = resolver.getType(uri) ?: throw PortalException(422, "FILE_TYPE_UNKNOWN", "نوع فایل انتخاب‌شده قابل تشخیص نیست.")
