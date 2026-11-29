@@ -916,7 +916,8 @@ internal fun mergeNotices(vararg sources: JSONArray): JSONArray {
         val title = item.optString("title").trim().lowercase()
         val published = item.optString("publishAt").ifBlank { item.optString("publishedAt") }
             .ifBlank { item.optString("createdAt") }
-        val key = title + "|" + published
+        val body = item.optString("body").ifBlank { item.optString("content") }.trim()
+        val key = title + "|" + published.ifBlank { body }
         if (title.isNotBlank()) byContent[key] = item
     }
     return JSONArray(byContent.values.toList())
