@@ -5,6 +5,8 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -17,6 +19,7 @@ import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material3.*
@@ -55,7 +58,7 @@ class MainActivity : ComponentActivity() {
 }
 
 private enum class MemberTab(val label: String) {
-    HOME("خانه"), NOTICES("اطلاعیه‌ها"), MESSAGES("پیام‌ها"), PROJECTS("پروژه‌ها"), ACTIVITY("فعالیت‌ها"), PROFILE("پروفایل")
+    HOME("خانه"), NOTICES("اطلاعیه‌ها"), MESSAGES("پیام‌ها"), CONTENT("محتوا"), PROJECTS("پروژه‌ها"), ACTIVITY("فعالیت‌ها"), PROFILE("پروفایل")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -121,6 +124,7 @@ private fun MemberApp(api: PortalApi) {
                             MemberTab.HOME -> Icons.Default.Home
                             MemberTab.NOTICES -> Icons.Default.Campaign
                             MemberTab.MESSAGES -> Icons.Default.Chat
+                            MemberTab.CONTENT -> Icons.Default.Edit
                             MemberTab.PROJECTS -> Icons.Default.Lightbulb
                             MemberTab.ACTIVITY -> Icons.Default.DateRange
                             MemberTab.PROFILE -> Icons.Default.AccountCircle
@@ -152,6 +156,7 @@ private fun MemberApp(api: PortalApi) {
                         onRefresh = { scope.launch { refreshAll() } })
                     MemberTab.NOTICES -> NoticesScreen(notices, dashboard, api) { scope.launch { refreshAll() } }
                     MemberTab.MESSAGES -> MessagesScreen(conversations, api) { scope.launch { refreshAll() } }
+                    MemberTab.CONTENT -> MemberContentScreen(api) { scope.launch { refreshAll() } }
                     MemberTab.PROJECTS -> ProjectsScreen(projects, api) { scope.launch { refreshAll() } }
                     MemberTab.ACTIVITY -> MemberActivityScreen(api) { scope.launch { refreshAll() } }
                     MemberTab.PROFILE -> ProfileScreen(api, dashboard) { scope.launch { refreshAll() } }
@@ -526,6 +531,79 @@ private fun MessagesScreen(conversationItems: JSONArray, api: PortalApi, onChang
         },
         dismissButton = { TextButton(enabled = !busy, onClick = { pendingDeleteId = "" }) { Text("انصراف") } }
     )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MemberContentScreen(api: PortalApi, onChanged: () -> Unit) {
+    var title by remember { mutableStateOf("") }
+    var contentType by remember { mutableStateOf("TEXT") }
+    var body by remember { mutableStateOf("") }
+    var files by remember { mutableStateOf<List<Uri>>(emptyList()) }
+    var busy by remember { mutableStateOf(false) }
+    var feedback by remember { mutableStateOf<String?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { selected -> files = selected }
+    LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(bottom = 24.dp)) {
+        item {
+            Text("ارسال محتوا", style = MaterialTheme.typography.headlineSmall, color = Navy)
+            Text("محتوا برای بررسی معاونت رسانه ارسال می‌شود. نتیجه و وضعیت بررسی از طریق پورتال قابل پیگیری است.",
+                color = Color.Gray, style = MaterialTheme.typography.bodyMedium)
+        }
+        item {
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text("عنوان محتوا") }, singleLine = true)
+                    Text("نوع محتوا", style = MaterialTheme.typography.titleMedium, color = Navy)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(selected = contentType == "TEXT", onClick = { contentType = "TEXT"; files = emptyList() }, label = { Text("متن") })
+                        FilterChip(selected = contentType == "IMAGE", onClick = { contentType = "IMAGE"; files = emptyList() }, label = { Text("تصویر") })
+                        FilterChip(selected = contentType == "VIDEO", onClick = { contentType = "VIDEO"; files = emptyList() }, label = { Text("ویدئو") })
+                    }
+                    OutlinedTextField(body, { body = it }, Modifier.fillMaxWidth(),
+                        label = { Text(if (contentType == "TEXT") "متن محتوا" else "توضیحات / شرح محتوا (اختیاری)") },
+                        minLines = if (contentType == "TEXT") 5 else 3)
+                    if (contentType != "TEXT") {
+                        OutlinedButton(enabled = !busy, onClick = {
+                            picker.launch(if (contentType == "IMAGE") "image/*" else "video/*")
+                        }, modifier = Modifier.fillMaxWidth()) {
+                            Text(if (files.isEmpty()) "انتخاب فایل ${if (contentType == "IMAGE") "تصویر" else "ویدئو"}" else "انتخاب دوباره فایل")
+                        }
+                        if (files.isNotEmpty()) Text("تعداد فایل انتخاب‌شده: ${files.size} · حداکثر ۴ مگابایت برای هر فایل",
+                            color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+                    }
+                    Text("فرمت‌های مجاز: متن؛ تصویر JPG، PNG یا WebP؛ ویدئوی MP4 یا WebM. هر فایل حداکثر ۴ مگابایت.",
+                        color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+                    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    feedback?.let { Text(it, color = Navy) }
+                    Button(enabled = !busy && title.trim().length >= 3 &&
+                        ((contentType == "TEXT" && body.trim().isNotEmpty()) || (contentType != "TEXT" && files.isNotEmpty())),
+                        onClick = {
+                            scope.launch {
+                                busy = true; error = null; feedback = null
+                                try {
+                                    val id = api.submitMemberContent(title, contentType, body)
+                                    files.forEach { uri ->
+                                        api.uploadMemberContentFile(id, uri, if (contentType == "IMAGE") "IMAGE" else "VIDEO")
+                                    }
+                                    title = ""; body = ""; files = emptyList()
+                                    feedback = "محتوا با موفقیت ارسال شد و برای بررسی به معاونت رسانه ارجاع شد."
+                                    onChanged()
+                                } catch (e: Exception) {
+                                    error = e.message ?: "ارسال محتوا کامل نشد. اتصال و فایل‌های انتخاب‌شده را بررسی کنید."
+                                    onChanged()
+                                } finally { busy = false }
+                            }
+                        }, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (busy) "در حال ارسال محتوا..." else "ارسال برای بررسی")
+                    }
+                }
+            }
+        }
+        item { EmptyCard("برای پیگیری وضعیت، مشاهده نظر بررسی‌کننده یا اصلاح محتوای برگشتی، به بخش «ارسال محتوا» در پورتال اعضا مراجعه کنید.") }
+    }
 }
 
 @Composable
