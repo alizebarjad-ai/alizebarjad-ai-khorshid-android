@@ -286,6 +286,12 @@ class PortalApi(context: Context) {\n    private val vaultContext = context.appl
         Request.Builder().url("$base/api/member/growth").get().build()
     )
 
+    suspend fun requestMembershipUpgrade(requestedType: String, message: String) = post(
+        "$base/api/workspace/member",
+        JSONObject().put("action", "REQUEST_MEMBERSHIP_UPGRADE")
+            .put("requestedType", requestedType).put("message", message.trim())
+    )
+
     suspend fun requestMembershipExit() = post(
         "$base/api/workspace/member",
         JSONObject().put("action", "REQUEST_MEMBERSHIP_EXIT")
