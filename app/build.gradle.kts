@@ -10,8 +10,8 @@ android {
         applicationId = "ir.khorshidmafakher.member"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "1.1.1"
+        versionCode = 6
+        versionName = "1.1.2"
     }
     buildFeatures { compose = true }
     compileOptions {
