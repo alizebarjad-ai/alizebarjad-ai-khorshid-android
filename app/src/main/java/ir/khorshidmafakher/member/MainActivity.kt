@@ -997,6 +997,11 @@ private fun ProfileScreen(api: PortalApi, data: JSONObject, onChanged: () -> Uni
     var leavingClubId by remember { mutableStateOf<String?>(null) }
     var exitBusy by remember { mutableStateOf(false) }
     var showExitDialog by remember { mutableStateOf(false) }
+    var showUpgradeDialog by remember { mutableStateOf(false) }
+    var upgradeType by remember { mutableStateOf("PROFESSIONAL") }
+    var upgradeMessage by remember { mutableStateOf("") }
+    var upgradeBusy by remember { mutableStateOf(false) }
+    var upgradeFeedback by remember { mutableStateOf<String?>(null) }
     var clubMessage by remember { mutableStateOf<String?>(null) }
     var clubError by remember { mutableStateOf<String?>(null) }
     var exitMessage by remember { mutableStateOf<String?>(null) }
@@ -1016,6 +1021,19 @@ private fun ProfileScreen(api: PortalApi, data: JSONObject, onChanged: () -> Uni
                         ProfileRow("ایمیل", member.optString("email"))
                         ProfileRow("تلفن", member.optString("phone"))
                         ProfileRow("امتیاز", member.optInt("points", 0).toString())
+                    }
+                }
+            }
+            item {
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("ارتقای نوع عضویت", color = Navy, style = MaterialTheme.typography.titleMedium)
+                        Text("درخواست شما برای بررسی به معاونت اعضا ارسال می‌شود؛ نوع عضویت تا تأیید تغییر نمی‌کند.",
+                            color = Color.Gray, style = MaterialTheme.typography.bodySmall)
+                        Button(onClick = { showUpgradeDialog = true }, modifier = Modifier.fillMaxWidth()) {
+                            Text("ثبت درخواست ارتقا")
+                        }
+                        upgradeFeedback?.let { Text(it, color = Navy) }
                     }
                 }
             }
@@ -1133,6 +1151,38 @@ private fun ProfileScreen(api: PortalApi, data: JSONObject, onChanged: () -> Uni
                 clubError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
         }
+        if (showUpgradeDialog) AlertDialog(
+            onDismissRequest = { if (!upgradeBusy) showUpgradeDialog = false },
+            title = { Text("درخواست ارتقای عضویت") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { upgradeType = "PROFESSIONAL" }) {
+                        RadioButton(selected = upgradeType == "PROFESSIONAL", onClick = { upgradeType = "PROFESSIONAL" })
+                        Text("عضو حرفه‌ای")
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { upgradeType = "FINANCIAL_SUPPORTER" }) {
+                        RadioButton(selected = upgradeType == "FINANCIAL_SUPPORTER", onClick = { upgradeType = "FINANCIAL_SUPPORTER" })
+                        Text("حامی مالی")
+                    }
+                    OutlinedTextField(upgradeMessage, { upgradeMessage = it }, label = { Text("توضیحات تکمیلی (اختیاری)") }, minLines = 3)
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = !upgradeBusy, onClick = {
+                    scope.launch {
+                        upgradeBusy = true
+                        runCatching { api.requestMembershipUpgrade(upgradeType, upgradeMessage) }
+                            .onSuccess {
+                                upgradeFeedback = "درخواست ارتقا ثبت شد و برای بررسی ارسال شد."
+                                upgradeMessage = ""; showUpgradeDialog = false; onChanged()
+                            }
+                            .onFailure { upgradeFeedback = it.message ?: "ثبت درخواست ارتقا ناموفق بود." }
+                        upgradeBusy = false
+                    }
+                }) { Text(if (upgradeBusy) "در حال ارسال..." else "ثبت درخواست") }
+            },
+            dismissButton = { TextButton(enabled = !upgradeBusy, onClick = { showUpgradeDialog = false }) { Text("انصراف") }
+        )
         if (showExitDialog) AlertDialog(
             onDismissRequest = { if (!exitBusy) showExitDialog = false },
             title = { Text("درخواست خروج از عضویت") },
