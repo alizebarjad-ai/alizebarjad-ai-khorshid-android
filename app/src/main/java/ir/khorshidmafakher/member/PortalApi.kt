@@ -76,6 +76,8 @@ class PortalApi(context: Context) {
             cookies.firstOrNull { it.name == "khorshid_session" }?.let { vault.save(it.toString()) }
         }
         override fun loadForRequest(url: HttpUrl): List<Cookie> {
+            // The authenticated portal session must never be sent to the public website host.
+            if (url.host != "portal.khorshid-mafakher.ir") return emptyList()
             val raw = vault.read() ?: return emptyList()
             val cookie = runCatching { Cookie.parse(url, raw) }.getOrNull() ?: return emptyList()
             if (cookie.expiresAt <= System.currentTimeMillis()) {
