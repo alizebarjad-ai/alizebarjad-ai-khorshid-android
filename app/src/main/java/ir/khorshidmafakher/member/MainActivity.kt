@@ -75,6 +75,7 @@ private fun MemberApp(api: PortalApi) {
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var selectedTab by remember { mutableStateOf(MemberTab.HOME) }
+    var selectedNotice by remember { mutableStateOf<JSONObject?>(null) }
     val scope = rememberCoroutineScope()
 
     suspend fun refreshAll() {
@@ -153,10 +154,13 @@ private fun MemberApp(api: PortalApi) {
                 }
                 if (busy && dashboard.length() == 0) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                } else if (selectedNotice != null) {
+                    NoticeDetailScreen(selectedNotice!!, onBack = { selectedNotice = null })
                 } else when (selectedTab) {
                     MemberTab.HOME -> DashboardScreen(dashboard, notices, conversations.length(), projects.length(),
-                        onRefresh = { scope.launch { refreshAll() } })
-                    MemberTab.NOTICES -> NoticesScreen(notices, dashboard, api) { scope.launch { refreshAll() } }
+                        onRefresh = { scope.launch { refreshAll() } }, onNoticeClick = { selectedNotice = it })
+                    MemberTab.NOTICES -> NoticesScreen(notices, dashboard, api,
+                        onChanged = { scope.launch { refreshAll() } }, onNoticeClick = { selectedNotice = it })
                     MemberTab.MESSAGES -> MessagesScreen(conversations, api) { scope.launch { refreshAll() } }
                     MemberTab.CONTENT -> MemberContentScreen(api, dashboard) { scope.launch { refreshAll() } }
                     MemberTab.PROJECTS -> ProjectsScreen(projects, api) { scope.launch { refreshAll() } }
@@ -207,7 +211,7 @@ private fun LoginScreen(api: PortalApi, onSuccess: () -> Unit) {
 }
 
 @Composable
-private fun DashboardScreen(data: JSONObject, notices: JSONArray, messageCount: Int, projectCount: Int, onRefresh: () -> Unit) {
+private fun DashboardScreen(data: JSONObject, notices: JSONArray, messageCount: Int, projectCount: Int, onRefresh: () -> Unit, onNoticeClick: (JSONObject) -> Unit) {
     val member = data.optJSONObject("member") ?: JSONObject()
     val notifications = data.optJSONArray("notifications") ?: JSONArray()
     val visibleNotifications = notifications.takeObjects().filterNot(::isMessageNotification)
@@ -244,7 +248,7 @@ private fun DashboardScreen(data: JSONObject, notices: JSONArray, messageCount: 
         }
         item { Text("آخرین اطلاعیه‌ها", style = MaterialTheme.typography.titleLarge, color = Navy) }
         if (notices.length() == 0) item { EmptyCard("اطلاعیه فعالی برای نمایش وجود ندارد.") }
-        else items(notices.takeObjects(3), key = { it.optString("id") + it.optString("title") }) { NoticeCard(it) }
+        else items(notices.takeObjects(3), key = { it.optString("id") + it.optString("title") }) { NoticeCard(it, onClick = { onNoticeClick(it) }) }
         item { Text("اعلان‌های شخصی", style = MaterialTheme.typography.titleLarge, color = Navy) }
         if (visibleNotifications.isEmpty()) item { EmptyCard("اعلان شخصی جدیدی ندارید.") }
         else items(visibleNotifications.take(3), key = { it.optString("id") }) { NotificationCard(it) }
@@ -313,7 +317,7 @@ private fun MetricCard(title: String, value: String, modifier: Modifier = Modifi
 }
 
 @Composable
-private fun NoticesScreen(notices: JSONArray, data: JSONObject, api: PortalApi, onChanged: () -> Unit) {
+private fun NoticesScreen(notices: JSONArray, data: JSONObject, api: PortalApi, onChanged: () -> Unit, onNoticeClick: (JSONObject) -> Unit) {
     val notifications = data.optJSONArray("notifications") ?: JSONArray()
     val visibleNotifications = notifications.takeObjects().filterNot(::isMessageNotification)
     var busyId by remember { mutableStateOf("") }
@@ -331,7 +335,7 @@ private fun NoticesScreen(notices: JSONArray, data: JSONObject, api: PortalApi, 
         if (notices.length() == 0) item {
             EmptyCard("اطلاعیه‌ای برای نمایش دریافت نشد. برای دریافت دوباره، به‌روزرسانی را بزنید.")
         }
-        items(notices.takeObjects(), key = { it.optString("id") + it.optString("title") }) { NoticeCard(it) }
+        items(notices.takeObjects(), key = { it.optString("id") + it.optString("title") }) { NoticeCard(it, onClick = { onNoticeClick(it) }) }
         item { Divider(); Text("اعلان‌های شخصی", style = MaterialTheme.typography.titleLarge, color = Navy) }
         if (visibleNotifications.isEmpty()) item { EmptyCard("اعلان شخصی جدیدی ندارید.") }
         items(visibleNotifications, key = { it.optString("id") }) { notification ->
@@ -357,7 +361,7 @@ private fun NoticesScreen(notices: JSONArray, data: JSONObject, api: PortalApi, 
 }
 
 @Composable
-private fun NoticeCard(item: JSONObject) {
+private fun NoticeCard(item: JSONObject, onClick: () -> Unit) {
     val mediaItems = item.optJSONArray("mediaItems") ?: JSONArray()
     val firstMediaImage = (0 until mediaItems.length()).asSequence()
         .mapNotNull { mediaItems.optJSONObject(it) }
@@ -367,27 +371,94 @@ private fun NoticeCard(item: JSONObject) {
         .ifBlank { item.optString("desktopImage") }
         .ifBlank { item.optString("image") }
         .ifBlank { firstMediaImage }
-    val imageUrl = when {
-        rawImage.startsWith("https://", ignoreCase = true) -> rawImage
-        rawImage.startsWith("/") && !rawImage.startsWith("//") -> "https://www.khorshid-mafakher.ir$rawImage"
-        else -> ""
-    }
-    Card(Modifier.fillMaxWidth()) {
+    val imageUrl = resolveNoticeImage(rawImage)
+    val title = item.optString("title").ifBlank { "اطلاعیه" }
+    val summary = item.optString("excerpt")
+        .ifBlank { item.optString("summary") }
+        .ifBlank { item.optString("body") }
+        .ifBlank { item.optString("content") }
+        .replace(Regex("<[^>]*>"), " ")
+        .replace(Regex("\\s+"), " ")
+        .trim()
+        .let { if (it.length > 190) it.take(190).trimEnd() + "…" else it }
+    val date = item.optString("publishAt").ifBlank { item.optString("publishedAt") }.ifBlank { item.optString("createdAt") }
+    Card(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
         Column(Modifier.padding(14.dp)) {
             if (imageUrl.isNotBlank()) {
                 AsyncImage(
                     model = imageUrl,
-                    contentDescription = item.optString("imageAlt").ifBlank { item.optString("title") },
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 230.dp),
+                    contentDescription = item.optString("imageAlt").ifBlank { title },
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 190.dp),
                     contentScale = ContentScale.Crop
                 )
                 Spacer(Modifier.height(10.dp))
             }
-            Text(item.optString("title").ifBlank { "اطلاعیه" }, style = MaterialTheme.typography.titleMedium, color = Navy)
-            Spacer(Modifier.height(6.dp))
-            Text(item.optString("body").ifBlank { item.optString("content") })
-            val date = item.optString("publishAt").ifBlank { item.optString("publishedAt") }.ifBlank { item.optString("createdAt") }
-            if (date.isNotBlank()) { Spacer(Modifier.height(6.dp)); Text(date, style = MaterialTheme.typography.labelSmall, color = Color.Gray) }
+            Text(title, style = MaterialTheme.typography.titleMedium, color = Navy)
+            if (summary.isNotBlank()) {
+                Spacer(Modifier.height(6.dp))
+                Text(summary, maxLines = 4, style = MaterialTheme.typography.bodyMedium)
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                if (date.isNotBlank()) Text(date, style = MaterialTheme.typography.labelSmall, color = Color.Gray)
+                Text("مشاهده متن کامل ←", style = MaterialTheme.typography.labelMedium, color = Gold)
+            }
+        }
+    }
+}
+
+private fun resolveNoticeImage(rawImage: String): String = when {
+    rawImage.startsWith("https://", ignoreCase = true) || rawImage.startsWith("http://", ignoreCase = true) -> rawImage
+    rawImage.startsWith("/") && !rawImage.startsWith("//") -> "https://www.khorshid-mafakher.ir$rawImage"
+    else -> ""
+}
+
+@Composable
+private fun NoticeDetailScreen(item: JSONObject, onBack: () -> Unit) {
+    val mediaItems = item.optJSONArray("mediaItems") ?: JSONArray()
+    val firstMediaImage = (0 until mediaItems.length()).asSequence()
+        .mapNotNull { mediaItems.optJSONObject(it) }
+        .firstOrNull { it.optString("kind").equals("image", ignoreCase = true) }
+        ?.optString("url").orEmpty()
+    val rawImage = item.optString("mobileImage")
+        .ifBlank { item.optString("desktopImage") }
+        .ifBlank { item.optString("image") }
+        .ifBlank { firstMediaImage }
+    val imageUrl = resolveNoticeImage(rawImage)
+    val title = item.optString("title").ifBlank { "اطلاعیه" }
+    val content = item.optString("content")
+        .ifBlank { item.optString("body") }
+        .ifBlank { item.optString("excerpt") }
+    val date = item.optString("publishAt").ifBlank { item.optString("publishedAt") }.ifBlank { item.optString("createdAt") }
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TextButton(onClick = onBack) { Text("بازگشت به اطلاعیه‌ها") }
+        }
+        LazyColumn(
+            Modifier.fillMaxSize().padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(bottom = 24.dp)
+        ) {
+            item {
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(title, style = MaterialTheme.typography.headlineSmall, color = Navy)
+                        if (date.isNotBlank()) Text(date, style = MaterialTheme.typography.labelSmall, color = Color.Gray)
+                        if (imageUrl.isNotBlank()) {
+                            AsyncImage(
+                                model = imageUrl,
+                                contentDescription = item.optString("imageAlt").ifBlank { title },
+                                modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
+                                contentScale = ContentScale.Fit
+                            )
+                        }
+                        Text(content, style = MaterialTheme.typography.bodyLarge)
+                    }
+                }
+            }
         }
     }
 }
